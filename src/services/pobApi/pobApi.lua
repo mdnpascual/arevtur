@@ -23,6 +23,16 @@ local craftRunes = require 'craftRunes'
 
 -- infra
 
+-- PoB 0.28+ constructs with `new('Item'):Item(...)`, older PoB with `new('Item', ...)`
+local function construct(className, ...)
+    local class = common.classes[className]
+    if class and class[className] then
+        local object = new(className)
+        return object[className](object, ...)
+    end
+    return new(className, ...)
+end
+
 local function readFile(path)
     local fileHandle = io.open(path, 'r')
     if not fileHandle then
@@ -96,7 +106,7 @@ local sampleItemAmulet = [[
 -- todo[medium] support ignore eva or arm in eff health
 local function loadExtraMods(mods)
     local itemText = sampleItemAmulet .. '\n' .. emplaceNewLines(mods)
-    local item = new('Item', itemText)
+    local item = construct('Item', itemText)
     item.type = 'extraSlot'
 
     local extraSlot = build.itemsTab.slots['extraSlot']
@@ -151,7 +161,7 @@ local function typeToSlotName(type)
 end
 
 local function evalEquippingItem(itemText, copyRunesAndAnoint)
-    local item = new('Item', emplaceNewLines(itemText))
+    local item = construct('Item', emplaceNewLines(itemText))
     if not item.base then
         return nil, 'Item missing base type'
     end
@@ -164,7 +174,7 @@ local function evalEquippingItem(itemText, copyRunesAndAnoint)
     local comparisons = {}
     local calcFunc, calcBase = build.calcsTab:GetMiscCalculator()
     for slotName, slot in pairs(build.itemsTab.slots) do
-        if build.itemsTab:IsItemValidForSlot(item, slotName) and not slot.inactive and (not slot.weaponSet or slot.weaponSet == (build.itemsTab.activeItemSet.useSecondWeaponSet and 2 or 1)) and slot.shown() then
+        if build.itemsTab:IsItemValidForSlot(item, slotName) and not slot.inactive and (not slot.weaponSet or slot.weaponSet == (build.itemsTab.activeItemSet.weaponSet or build.itemsTab.activeItemSet.useSecondWeaponSet and 2 or 1)) and slot.shown() then
             if copyRunesAndAnoint then
                 local equippedItem = build.itemsTab.items[slot.selItemId] or nil
                 if equippedItem then
@@ -238,7 +248,7 @@ while true do
         loadBuildFromXML(readFile(args.path))
         build.itemsTab:UpdateSockets()
         -- copied from `ItemsTab addSlot`
-        local slot = new('ItemSlotControl', nil, 0, 0, build.itemsTab, 'extraSlot')
+        local slot = construct('ItemSlotControl', nil, 0, 0, build.itemsTab, 'extraSlot')
         build.itemsTab.slots[slot.slotName] = slot
         table.insert(build.itemsTab.orderedSlots, slot)
         build.itemsTab.slotOrder[slot.slotName] = #build.itemsTab.orderedSlots
@@ -319,7 +329,9 @@ while true do
             tradeQueryGenerator:RequestQuery(slot, { slotTbl = {} },
                     tradeQuery.statSortSelectionList, function(context, query, errMsg)
                         debugRespond('RequestQuery: ' .. (errMsg == nil and 'no error' or errMsg))
-                        local minValue = dkjson.decode(query).query.stats[1].value.min
+                        -- PoB 0.28+ passes the query table itself, older PoB a json string wrapping it in `query`
+                        local queryTable = type(query) == 'string' and dkjson.decode(query).query or query
+                        local minValue = queryTable.stats[1].value.min
                         returnRespond(dkjson.encode({ minValue, tradeQueryGenerator.modWeights }))
                     end)
 
@@ -358,7 +370,7 @@ while true do
         end
 
     elseif args.cmd == 'getCraftedMods' then
-        local response = dkjson.encode(data.masterMods)
+        local response = dkjson.encode(data.masterMods or {})
         debugRespond('craft mods length: ' .. #response)
         returnRespond(response)
 
