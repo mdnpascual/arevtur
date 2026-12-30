@@ -8,6 +8,8 @@ const TradeQueryItemGetter = require('./TradeQueryItemGetter');
 const {decodeEmbeddedSearch} = require('../../util/tradeUrl');
 
 
+// a search only returns its top items (50 as of 2026-12); more are found by searching again below them
+const MAX_VALUE_PAGES = 4;
 
 class TradeQuery {
 	constructor(unifiedQueryParams, version2, league, sessionId, affixValueShift = 0, priceShifts = {}) {
@@ -54,25 +56,34 @@ class TradeQuery {
 		let runQuery = async (overrides, note) => {
 			console.debug('Trade query, start sub query', note);
 			let query = await this.getQuery(overrides);
-			let newItems = await this.queryAndParseItems(query, note, false);
+			let {items: newItems, hasMore} = await this.queryAndParseItems(query, note, false);
 			console.debug('Trade query, sub query received', newItems.length);
 			items = items.concat(newItems);
-			return newItems;
+			return {newItems, hasMore};
 		};
 
 		// initial query
-		await runQuery({}, 'original');
+		let overrides = {};
+		let page = await runQuery(overrides, 'original');
 
 		// 0 value query
-		if (!items.length)
-			await runQuery({minValue: 0}, 'no min value');
+		if (!items.length) {
+			overrides = {minValue: 0};
+			page = await runQuery(overrides, 'no min value');
+		}
 
-		// high value query
-		if (items.length === 100) {
-			let values = items.map(itemData => itemData.weightedValueDetails.mods);
-			let newMinValue = (Math.min(...values) + Math.max(...values)) / 2;
-			if (newMinValue > this.unifiedQueryParams.minValue)
-				await runQuery({minValue: newMinValue}, 'high min value');
+		// next pages; results are sorted by value, so continue from the last item's value
+		let maxValue = Infinity;
+		for (let i = 2; i <= MAX_VALUE_PAGES && page.hasMore && page.newItems.length; i++) {
+			let lastValue = page.newItems[page.newItems.length - 1].weightedValueDetails.mods;
+			// no value if the query has no weights; same value if the entire page is tied
+			if (!lastValue || lastValue >= maxValue) {
+				console.log(`Trade query, paging stopped, last value ${lastValue}, previous max ${maxValue}`);
+				break;
+			}
+			maxValue = lastValue;
+			console.log(`Trade query, page ${i}/${MAX_VALUE_PAGES}, max value ${maxValue}`);
+			page = await runQuery({...overrides, maxValue}, `max value page ${i}`);
 		}
 
 		// todo[low] this doesn't work for hybrid (e.g. es + evasion) bases
@@ -94,7 +105,7 @@ class TradeQuery {
 				lastMinDefensePropertyValue = minDefensePropertyValue;
 
 				let overrides = this.overrideDefenseProperty(defenseProperty[0], minDefensePropertyValue);
-				newItems = await runQuery(overrides, 'min defense');
+				({newItems} = await runQuery(overrides, 'min defense'));
 			} while (newItems.length === 100);
 		}
 	}
@@ -128,6 +139,9 @@ class TradeQuery {
 				this.errorStream.write(e);
 				return;
 			}
+
+			let hasMore = searcherData.total > searcherData.result.length;
+			console.log(`Trade query, '${note}' (${apiQuery.query.status.option}) returned ${searcherData.result.length} of ${searcherData.total} items`);
 
 			this.progressStream.write({
 				text: `Searcher returned fetch ${searcherData.result.length} items`,
@@ -170,11 +184,11 @@ class TradeQuery {
 				queriesTotal: 0,
 				itemCount: 0,
 			});
-			return items;
+			return {items, hasMore};
 
 		} catch (e) {
 			console.warn('Trade query error', e);
-			return [];
+			return {items: [], hasMore: false};
 		}
 	}
 

@@ -377,7 +377,7 @@ class UnifiedQueryParams {
 					{
 						type: 'weight',
 						filters: weightFilters,
-						value: {min: overridden.minValue},
+						value: {min: overridden.minValue, max: overridden.maxValue},
 					}, {
 						type: 'and',
 						filters: [andFilters, andMaxFilters].flat(),
